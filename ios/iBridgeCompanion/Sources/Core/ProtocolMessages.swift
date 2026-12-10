@@ -43,7 +43,7 @@ public struct PairCompleteResponse: Codable {
     public let error_code: String?
 }
 
-public struct RemoteFileItemDTO: Codable {
+public struct RemoteFileItemDTO: Codable, Sendable {
     public let item_id: String
     public let device_id: String
     public let category: String
@@ -77,7 +77,7 @@ public struct ChunkAckMessage: Codable {
     public let error: String?
 }
 
-public enum AnyCodableValue: Codable {
+public enum AnyCodableValue: Codable, Sendable {
     case string(String)
     case int(Int64)
     case double(Double)

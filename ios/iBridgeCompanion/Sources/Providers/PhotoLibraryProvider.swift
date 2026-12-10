@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Photos
 import UIKit
 
@@ -84,15 +85,39 @@ public final class PhotoLibraryProvider: ObservableObject {
         reqOptions.isNetworkAccessAllowed = true
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            var pendingBuffer = Data()
+            final class ChunkAccumulator: @unchecked Sendable {
+                private let lock = NSLock()
+                private var data = Data()
+
+                func appendAndTakeChunks(_ chunk: Data, chunkSize: Int) -> [Data] {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    data.append(chunk)
+                    var out: [Data] = []
+                    while data.count >= chunkSize {
+                        let slice = Data(data.prefix(chunkSize))
+                        data.removeFirst(chunkSize)
+                        out.append(slice)
+                    }
+                    return out
+                }
+
+                func drainRemainder() -> Data {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    let tail = data
+                    data.removeAll(keepingCapacity: false)
+                    return tail
+                }
+            }
+
+            let accumulator = ChunkAccumulator()
             PHAssetResourceManager.default().requestData(for: resource, options: reqOptions, dataReceivedHandler: { chunk in
-                pendingBuffer.append(chunk)
-                while pendingBuffer.count >= chunkSize {
-                    let slice = pendingBuffer.prefix(chunkSize)
-                    pendingBuffer.removeFirst(chunkSize)
+                let slices = accumulator.appendAndTakeChunks(chunk, chunkSize: chunkSize)
+                for slice in slices {
                     let sem = DispatchSemaphore(value: 0)
                     Task {
-                        try? await onChunk(Data(slice))
+                        try? await onChunk(slice)
                         sem.signal()
                     }
                     sem.wait()
@@ -102,8 +127,8 @@ public final class PhotoLibraryProvider: ObservableObject {
                     cont.resume(throwing: error)
                     return
                 }
-                if !pendingBuffer.isEmpty {
-                    let tail = pendingBuffer
+                let tail = accumulator.drainRemainder()
+                if !tail.isEmpty {
                     Task {
                         do {
                             try await onChunk(tail)

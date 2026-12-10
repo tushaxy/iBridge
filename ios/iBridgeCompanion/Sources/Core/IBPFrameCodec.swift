@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-public enum IBPFrameType: UInt8 {
+public enum IBPFrameType: UInt8, Sendable {
     case controlRequest = 0x01
     case controlResponse = 0x02
     case chunkHeader = 0x03
@@ -11,7 +11,7 @@ public enum IBPFrameType: UInt8 {
     case error = 0x7F
 }
 
-public struct IBPFrameFlags: OptionSet {
+public struct IBPFrameFlags: OptionSet, Sendable {
     public let rawValue: UInt16
     public init(rawValue: UInt16) { self.rawValue = rawValue }
 
@@ -19,7 +19,7 @@ public struct IBPFrameFlags: OptionSet {
     public static let finalFrame = IBPFrameFlags(rawValue: 1 << 1)
 }
 
-public struct IBPFrame {
+public struct IBPFrame: Sendable {
     public let type: IBPFrameType
     public let flags: IBPFrameFlags
     public let streamId: UInt32

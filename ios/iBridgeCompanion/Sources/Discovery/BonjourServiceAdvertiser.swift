@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Network
 import UIKit
 
@@ -15,7 +16,7 @@ public final class BonjourServiceAdvertiser: ObservableObject {
         deviceId: String,
         certFingerprintPrefix: String,
         tlsParameters: NWParameters,
-        onConnection: @escaping (NWConnection) -> Void
+        onConnection: @escaping @Sendable (NWConnection) -> Void
     ) throws {
         stop()
 

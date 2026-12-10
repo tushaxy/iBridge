@@ -100,10 +100,32 @@ struct iBridgeCompanionApp: App {
     }
 }
 
+final class ThreadSafePinStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pin: String
+
+    init(initialPin: String) {
+        self.pin = initialPin
+    }
+
+    func getPin() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return pin
+    }
+
+    func setPin(_ newPin: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        pin = newPin
+    }
+}
+
 struct CompanionDashboardView: View {
     @ObservedObject var photos: PhotoLibraryProvider
     @ObservedObject var advertiser: BonjourServiceAdvertiser
     @State private var activePin: String = PairingCryptoSwift.generateSixDigitPin()
+    @State private var pinStore: ThreadSafePinStore?
     @State private var photoCount: Int = 0
     @State private var server: IBPServer?
 
@@ -127,7 +149,9 @@ struct CompanionDashboardView: View {
                                 .font(.system(size: 32, weight: .bold, design: .monospaced))
                             Spacer()
                             Button("Rotate") {
-                                activePin = PairingCryptoSwift.generateSixDigitPin()
+                                let nextPin = PairingCryptoSwift.generateSixDigitPin()
+                                activePin = nextPin
+                                pinStore?.setPin(nextPin)
                             }
                             .buttonStyle(.bordered)
                         }
@@ -176,8 +200,10 @@ struct CompanionDashboardView: View {
 
     private func startServerIfNeeded() {
         guard server == nil else { return }
+        let store = pinStore ?? ThreadSafePinStore(initialPin: activePin)
+        self.pinStore = store
         let ds = IOSDeviceCatalogDataSource(photos: photos)
-        let srv = IBPServer(dataSource: ds) { activePin }
+        let srv = IBPServer(dataSource: ds) { store.getPin() }
         self.server = srv
         try? advertiser.start(
             deviceId: srv.currentDeviceId,

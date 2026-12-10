@@ -12,12 +12,28 @@ public protocol IBPCatalogDataSource: Sendable {
     func computeItemSha256(itemId: String) async throws -> String
 }
 
-public final class IBPServer {
+public final class IBPServer: @unchecked Sendable {
+    private final class ReceiveBufferState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+
+        func appendAndDecodeFrames(_ chunk: Data) -> [IBPFrame] {
+            lock.lock()
+            defer { lock.unlock() }
+            data.append(chunk)
+            var frames: [IBPFrame] = []
+            while let frame = try? IBPFrameCodec.decode(from: &data) {
+                frames.append(frame)
+            }
+            return frames
+        }
+    }
+
     private let keychain: KeychainStore
     private let deviceId: String
     private let serverSpkiSha256: String
     private let dataSource: IBPCatalogDataSource
-    private let pinProvider: () -> String
+    private let pinProvider: @Sendable () -> String
 
     private var challenges: [String: (pin: String, clientNonce: Data, serverNonce: Data, clientSpki: String, expires: Date, attempts: Int)] = [:]
     private var trustedClientSpkis: Set<String> = []
@@ -27,7 +43,7 @@ public final class IBPServer {
     public init(
         keychain: KeychainStore = KeychainStore(),
         dataSource: IBPCatalogDataSource,
-        pinProvider: @escaping () -> String
+        pinProvider: @escaping @Sendable () -> String
     ) {
         self.keychain = keychain
         self.dataSource = dataSource
@@ -70,24 +86,21 @@ public final class IBPServer {
 
     public func handleConnection(_ connection: NWConnection) {
         connection.start(queue: .global(qos: .userInitiated))
-        var buffer = Data()
-        receiveLoop(connection: connection, buffer: &buffer)
+        let state = ReceiveBufferState()
+        receiveLoop(connection: connection, state: state)
     }
 
-    private func receiveLoop(connection: NWConnection, buffer: inout Data) {
-        var workingBuffer = buffer
+    private func receiveLoop(connection: NWConnection, state: ReceiveBufferState) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
-                workingBuffer.append(data)
+                let frames = state.appendAndDecodeFrames(data)
                 Task {
-                    while let frame = try? IBPFrameCodec.decode(from: &workingBuffer) {
-                        if frame.type == .controlRequest {
-                            await self.dispatchControlFrame(frame, on: connection)
-                        }
+                    for frame in frames where frame.type == .controlRequest {
+                        await self.dispatchControlFrame(frame, on: connection)
                     }
                     if !isComplete && error == nil {
-                        self.receiveLoop(connection: connection, buffer: &workingBuffer)
+                        self.receiveLoop(connection: connection, state: state)
                     } else {
                         connection.cancel()
                     }
@@ -242,7 +255,10 @@ public final class IBPServer {
                 await sendOkValue(reqId: envelope.request_id, value: .object(["categories": .array(cats)]), on: connection)
 
             case "LIST_ITEMS":
-                let cat = (envelope.body.flatMap { if case let .object(o) = $0, case let .string(c)? = o["category"] { return c } else { return nil } }) ?? "photos"
+                var cat = "photos"
+                if case let .object(o)? = envelope.body, case let .string(c)? = o["category"] {
+                    cat = c
+                }
                 let result = dataSource.listItems(category: cat, offset: 0, limit: 500)
                 let respObj: [String: AnyCodableValue] = [
                     "category": .string(cat),
