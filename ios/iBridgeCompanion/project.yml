@@ -17,14 +17,13 @@ targets:
       - path: Sources/Core
       - path: Sources/Discovery
       - path: Sources/Providers
-    info:
-      path: Resources/Info.plist
     entitlements:
       path: Resources/iBridgeCompanion.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ibridge.companion
         INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGN_ENTITLEMENTS: Resources/iBridgeCompanion.entitlements
     dependencies:
       - target: iBridgeShareExtension
@@ -33,12 +32,11 @@ targets:
     platform: iOS
     sources:
       - path: Sources/ShareExtension
-    info:
-      path: Resources/ShareExtension-Info.plist
     entitlements:
       path: Resources/iBridgeCompanion.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ibridge.companion.share
         INFOPLIST_FILE: Resources/ShareExtension-Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGN_ENTITLEMENTS: Resources/iBridgeCompanion.entitlements

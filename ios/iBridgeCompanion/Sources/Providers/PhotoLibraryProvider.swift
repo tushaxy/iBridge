@@ -44,7 +44,13 @@ public final class PhotoLibraryProvider: ObservableObject {
             let resources = PHAssetResource.assetResources(for: asset)
             guard let primary = resources.first else { return }
 
-            let size = (primary.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+            let size: Int64
+            if primary.responds(to: NSSelectorFromString("fileSize")),
+               let num = primary.value(forKey: "fileSize") as? NSNumber {
+                size = num.int64Value
+            } else {
+                size = 0
+            }
             let category: String
             if asset.mediaType == .video {
                 category = asset.mediaSubtypes.contains(.videoScreenRecording) ? "ScreenRecordings" : "Videos"

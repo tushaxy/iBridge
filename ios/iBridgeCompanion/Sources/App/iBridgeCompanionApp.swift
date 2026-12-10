@@ -169,8 +169,13 @@ struct CompanionDashboardView: View {
                         } else {
                             Button("Authorize") {
                                 Task {
-                                    _ = await photos.requestAccess()
-                                    photoCount = photos.fetchItems().count
+                                    let status = await photos.requestAccess()
+                                    if status == .authorized || status == .limited {
+                                        let count = await Task.detached(priority: .userInitiated) {
+                                            photos.fetchItems().count
+                                        }.value
+                                        photoCount = count
+                                    }
                                 }
                             }
                             .buttonStyle(.borderedProminent)
