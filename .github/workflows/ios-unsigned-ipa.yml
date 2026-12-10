@@ -19,8 +19,9 @@ jobs:
       - name: Generate Xcode Project & Build Unsigned IPA
         working-directory: ios/iBridgeCompanion
         run: |
+          set -o pipefail
           xcodegen generate
-          xcodebuild -project iBridgeCompanion.xcodeproj \
+          if ! xcodebuild -project iBridgeCompanion.xcodeproj \
             -scheme iBridgeCompanion \
             -configuration Release \
             -sdk iphoneos \
@@ -29,7 +30,15 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             build \
-            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos"
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" 2>&1 | tee xcodebuild.log; then
+            grep -E "(error:|fatal error:|BUILD FAILED)" xcodebuild.log | tail -n 20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            tail -n 15 xcodebuild.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
           mkdir -p Payload
           cp -r build/Release-iphoneos/iBridgeCompanion.app Payload/
           zip -qry iBridgeCompanion-unsigned.ipa Payload
