@@ -1,0 +1,190 @@
+import SwiftUI
+import Photos
+import CryptoKit
+import UIKit
+
+final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendable {
+    private let photos: PhotoLibraryProvider
+
+    init(photos: PhotoLibraryProvider) {
+        self.photos = photos
+    }
+
+    func deviceInfo(deviceId: String) -> [String: AnyCodableValue] {
+        [
+            "device_id": .string(deviceId),
+            "device_name": .string(UIDevice.current.name),
+            "model_name": .string(UIDevice.current.model),
+            "os_version": .string(UIDevice.current.systemVersion),
+            "capabilities": .object([
+                "supports_wifi_transfer": .bool(true),
+                "photos_authorized": .bool(photos.authorizationStatus == .authorized || photos.authorizationStatus == .limited),
+                "documents_picker_available": .bool(true)
+            ])
+        ]
+    }
+
+    func categories() -> [[String: AnyCodableValue]] {
+        let all = photos.fetchItems()
+        let photoItems = all.filter { $0.category == "Photos" }
+        let videoItems = all.filter { $0.category == "Videos" }
+        return [
+            [
+                "category": .string("photos"),
+                "display_name": .string("Photos"),
+                "item_count": .int(Int64(photoItems.count)),
+                "total_size_bytes": .int(photoItems.reduce(0) { $0 + $1.sizeBytes }),
+                "estimated_transfer_bytes": .int(photoItems.reduce(0) { $0 + $1.sizeBytes }),
+                "supported_transfer_method": .string("PhotoKit over TLS 1.3"),
+                "support_level": .string("supported")
+            ],
+            [
+                "category": .string("videos"),
+                "display_name": .string("Videos"),
+                "item_count": .int(Int64(videoItems.count)),
+                "total_size_bytes": .int(videoItems.reduce(0) { $0 + $1.sizeBytes }),
+                "estimated_transfer_bytes": .int(videoItems.reduce(0) { $0 + $1.sizeBytes }),
+                "supported_transfer_method": .string("PhotoKit over TLS 1.3"),
+                "support_level": .string("supported")
+            ]
+        ]
+    }
+
+    func listItems(category: String, offset: Int, limit: Int) -> (total: Int, items: [RemoteFileItemDTO]) {
+        let fmt = ISO8601DateFormatter()
+        let target = category.lowercased() == "videos" ? "Videos" : "Photos"
+        let filtered = photos.fetchItems().filter { $0.category == target }
+        let dtos = filtered.dropFirst(offset).prefix(limit).map { item in
+            RemoteFileItemDTO(
+                item_id: item.id,
+                device_id: UIDevice.current.identifierForVendor?.uuidString ?? "ios",
+                category: category,
+                file_name: item.fileName,
+                relative_path: item.fileName,
+                source_app: "Photos",
+                mime_type: item.mimeType,
+                size_bytes: item.sizeBytes,
+                created_utc: fmt.string(from: item.createdUtc),
+                modified_utc: fmt.string(from: item.modifiedUtc),
+                sha256: nil,
+                width: item.width,
+                height: item.height,
+                duration_seconds: item.durationSeconds
+            )
+        }
+        return (filtered.count, Array(dtos))
+    }
+
+    func streamItemChunks(itemId: String, chunkSize: Int, onChunk: @escaping (Data) async throws -> Void) async throws {
+        try await photos.streamOriginalAsset(localIdentifier: itemId, chunkSize: chunkSize, onChunk: onChunk)
+    }
+
+    func computeItemSha256(itemId: String) async throws -> String {
+        var hasher = SHA256()
+        try await photos.streamOriginalAsset(localIdentifier: itemId, chunkSize: 512 * 1024) { data in
+            hasher.update(data: data)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+@main
+struct iBridgeCompanionApp: App {
+    @StateObject private var photos = PhotoLibraryProvider()
+    @StateObject private var advertiser = BonjourServiceAdvertiser()
+
+    var body: some Scene {
+        WindowGroup {
+            CompanionDashboardView(photos: photos, advertiser: advertiser)
+        }
+    }
+}
+
+struct CompanionDashboardView: View {
+    @ObservedObject var photos: PhotoLibraryProvider
+    @ObservedObject var advertiser: BonjourServiceAdvertiser
+    @State private var activePin: String = PairingCryptoSwift.generateSixDigitPin()
+    @State private var photoCount: Int = 0
+    @State private var server: IBPServer?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Local Pairing") {
+                    HStack {
+                        Label("Wi-Fi Discovery", systemImage: advertiser.isAdvertising ? "wifi" : "wifi.slash")
+                        Spacer()
+                        Text(advertiser.isAdvertising ? "Listening on \(advertiser.listeningPort)" : "Starting...")
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("One-Time Pairing PIN")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text(activePin)
+                                .font(.system(size: 32, weight: .bold, design: .monospaced))
+                            Spacer()
+                            Button("Rotate") {
+                                activePin = PairingCryptoSwift.generateSixDigitPin()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("Authorized Data Sources") {
+                    HStack {
+                        Label("Photos & Videos", systemImage: "photo.on.rectangle.angled")
+                        Spacer()
+                        if photos.authorizationStatus == .authorized || photos.authorizationStatus == .limited {
+                            Text("\(photoCount) items")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button("Authorize") {
+                                Task {
+                                    _ = await photos.requestAccess()
+                                    photoCount = photos.fetchItems().count
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+
+                    Label("Files & Documents (User Picker)", systemImage: "folder")
+                    Label("WhatsApp Exports (Share Sheet)", systemImage: "message")
+                    Label("Contacts & Calendars (On Request)", systemImage: "person.crop.circle")
+                }
+
+                Section("iOS Sandbox Notice") {
+                    Text("iBridge only accesses photos, files, contacts, calendars, and WhatsApp exports that you explicitly authorize. Private WhatsApp and iMessage databases remain protected by iOS.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("iBridge Companion")
+            .onAppear {
+                if photos.authorizationStatus == .authorized || photos.authorizationStatus == .limited {
+                    photoCount = photos.fetchItems().count
+                }
+                startServerIfNeeded()
+            }
+        }
+    }
+
+    private func startServerIfNeeded() {
+        guard server == nil else { return }
+        let ds = IOSDeviceCatalogDataSource(photos: photos)
+        let srv = IBPServer(dataSource: ds) { activePin }
+        self.server = srv
+        try? advertiser.start(
+            deviceId: srv.currentDeviceId,
+            certFingerprintPrefix: srv.fingerprintPrefix,
+            tlsParameters: srv.makeTlsParameters()
+        ) { conn in
+            srv.handleConnection(conn)
+        }
+    }
+}

@@ -1,0 +1,25 @@
+# Personal iPhone backups / transferred user data (NEVER commit to git)
+backup ip12/
+*.ipa
+*.pfx
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.ibridge.part
+
+# .NET / Windows build outputs
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+*.user
+*.suo
+.vs/
+
+# Xcode / SwiftPM build artifacts
+ios/**/.build/
+ios/**/build/
+ios/**/DerivedData/
+ios/**/*.xcodeproj/
+*.xcworkspace/
+.DS_Store

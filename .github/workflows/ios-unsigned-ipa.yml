@@ -1,0 +1,40 @@
+name: Build Unsigned iOS IPA (For Free Personal Sideloading)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-unsigned-ipa.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project & Build Unsigned IPA
+        working-directory: ios/iBridgeCompanion
+        run: |
+          xcodegen generate
+          xcodebuild -project iBridgeCompanion.xcodeproj \
+            -scheme iBridgeCompanion \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos"
+          mkdir -p Payload
+          cp -r build/Release-iphoneos/iBridgeCompanion.app Payload/
+          zip -qry iBridgeCompanion-unsigned.ipa Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iBridgeCompanion-unsigned-ipa
+          path: ios/iBridgeCompanion/iBridgeCompanion-unsigned.ipa

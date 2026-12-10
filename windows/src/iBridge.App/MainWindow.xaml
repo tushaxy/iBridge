@@ -1,0 +1,519 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="iBridge.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="iBridge">
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- macOS-Inspired Unified Window Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="18,0" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Width="24" Height="24" CornerRadius="7" VerticalAlignment="Center">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#0A84FF" Offset="0"/>
+                        <GradientStop Color="#5E5CE6" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <FontIcon Glyph="&#xE8EA;" FontSize="12" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Grid.Column="1" Text="iBridge" FontFamily="{StaticResource AppleDisplayFont}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+            <Border Grid.Column="2" Padding="10,3" CornerRadius="99" Background="{ThemeResource SubtleFillColorSecondaryBrush}" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Ellipse Width="7" Height="7" Fill="{StaticResource AppleSystemGreenBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{x:Bind ViewModel.ConnectedDeviceName, Mode=OneWay}" FontFamily="{StaticResource AppleUiFont}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            PaneDisplayMode="Left"
+            OpenPaneLength="232"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            SelectionChanged="NavView_SelectionChanged">
+            <NavigationView.PaneHeader>
+                <Border Margin="14,6,14,12" Padding="14,11" CornerRadius="12" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{StaticResource AppleHairlineBrush}" BorderThickness="1">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="{x:Bind ViewModel.ConnectedDeviceName, Mode=OneWay}" FontFamily="{StaticResource AppleDisplayFont}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{x:Bind ViewModel.ConnectionTypeLabel, Mode=OneWay}" Style="{StaticResource AppleMutedCaptionStyle}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+            </NavigationView.PaneHeader>
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Overview" Tag="dashboard" Icon="Home"/>
+                <NavigationViewItem Content="Devices" Tag="devices" Icon="CellPhone"/>
+                <NavigationViewItem Content="Photos &amp; Videos" Tag="media" Icon="Pictures"/>
+                <NavigationViewItem Content="Files &amp; Apps" Tag="files" Icon="Folder"/>
+                <NavigationViewItem Content="WhatsApp" Tag="whatsapp" Icon="Message"/>
+                <NavigationViewItem Content="Compression" Tag="compression" Icon="Setting"/>
+                <NavigationViewItem Content="Activity" Tag="transfers" Icon="Sync"/>
+                <NavigationViewItem Content="Backups" Tag="backups" Icon="Save"/>
+                <NavigationViewItem Content="Preferences" Tag="settings" Icon="Manage"/>
+            </NavigationView.MenuItems>
+
+            <Grid Padding="28,12,28,24">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Apple-Clean Status Pill Banner -->
+                <Border Grid.Row="0" Margin="0,0,0,14" Padding="14,10" CornerRadius="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{StaticResource AppleHairlineBrush}" BorderThickness="1">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing Grid.Column="0" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="18" Height="18" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.StatusBanner, Mode=OneWay}" FontFamily="{StaticResource AppleUiFont}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
+
+                <!-- Live macOS-Style Transfer Sheet Banner -->
+                <Border
+                    Grid.Row="1"
+                    Margin="0,0,0,16"
+                    Style="{StaticResource HeroAccentCardStyle}"
+                    Padding="20,16"
+                    Visibility="{x:Bind ViewModel.IsActivityBarVisible, Mode=OneWay}">
+                    <Grid RowSpacing="8" ColumnSpacing="14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{x:Bind ViewModel.TransferHeadline, Mode=OneWay}" FontFamily="{StaticResource AppleDisplayFont}" FontWeight="SemiBold" FontSize="14"/>
+                        <Button Grid.Row="0" Grid.Column="1" Grid.RowSpan="2" Content="Stop" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="CancelTransfer_Click" VerticalAlignment="Center"/>
+                        <ProgressBar
+                            Grid.Row="1"
+                            Grid.Column="0"
+                            Height="7"
+                            CornerRadius="99"
+                            Minimum="0"
+                            Maximum="100"
+                            IsIndeterminate="{x:Bind ViewModel.IsProgressIndeterminate, Mode=OneWay}"
+                            Value="{x:Bind ViewModel.TransferProgressPercent, Mode=OneWay}"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{x:Bind ViewModel.TransferDetailsLabel, Mode=OneWay}" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                    </Grid>
+                </Border>
+
+                <!-- 1. OVERVIEW -->
+                <ScrollViewer x:Name="DashboardPanel" Grid.Row="2" Visibility="Visible">
+                    <StackPanel Spacing="20">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Overview" Style="{StaticResource ApplePageTitleStyle}"/>
+                                <TextBlock Text="Seamless USB &amp; local Wi-Fi transfer for your iPhone" Style="{StaticResource AppleMutedCaptionStyle}" FontSize="14"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <Button Content="Scan iPhone" Style="{StaticResource ApplePillButtonStyle}" Click="RefreshDevices_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                <Button Content="Open Folder" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="OpenDestination_Click"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Device" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                    <TextBlock Text="{x:Bind ViewModel.ConnectedDeviceName, Mode=OneWay}" FontFamily="{StaticResource AppleDisplayFont}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{x:Bind ViewModel.ConnectionTypeLabel, Mode=OneWay}" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Transferred" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TotalTransferredLabel, Mode=OneWay}" Style="{StaticResource AppleMetricValueStyle}"/>
+                                    <TextBlock Text="SHA-256 verified" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Space Saved" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TotalSavedLabel, Mode=OneWay}" Style="{StaticResource AppleMetricValueStyle}"/>
+                                    <TextBlock Text="Smart optimization" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Completed Items" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                    <TextBlock Text="{x:Bind ViewModel.CompletedTransfersCount, Mode=OneWay}" Style="{StaticResource AppleMetricValueStyle}"/>
+                                    <TextBlock Text="Originals untouched" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <Border Style="{StaticResource HeroAccentCardStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="AirDrop-Style Local Wi-Fi Share (Zero App / Zero Fee)" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <TextBlock Text="Open the local link below in Safari on your iPhone and enter the 6-digit PIN to send Photos, Videos, or ANY File ('On My iPhone', Chrome, PDF, Word) wirelessly." TextWrapping="Wrap" Style="{StaticResource AppleMutedCaptionStyle}" FontSize="13"/>
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBox Header="Safari URL" Text="{x:Bind ViewModel.WebBridgeUrl, Mode=OneWay}" IsReadOnly="True" Width="260" CornerRadius="10"/>
+                                    <TextBox Header="6-Digit PIN" Text="{x:Bind ViewModel.WebBridgePin, Mode=OneWay}" IsReadOnly="True" Width="120" FontFamily="Consolas" FontWeight="Bold" CornerRadius="10"/>
+                                    <Button Content="Start Wi-Fi Share" Style="{StaticResource ApplePillButtonStyle}" Click="StartWebBridge_Click" VerticalAlignment="Bottom"/>
+                                    <Button Content="Copy URL" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="CopyWebUrl_Click" VerticalAlignment="Bottom"/>
+                                    <Button Content="Stop" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="StopWebBridge_Click" VerticalAlignment="Bottom"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Recent Activity" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <ListView ItemsSource="{x:Bind ViewModel.TransferHistory, Mode=OneWay}" MaxHeight="240">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Padding="6,6" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="2*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="2*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding CompressionMode}" Opacity="0.75"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Status}" FontWeight="SemiBold"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding ErrorMessage}" Opacity="0.65" TextTrimming="CharacterEllipsis"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 2. DEVICES -->
+                <ScrollViewer x:Name="DevicesPanel" Grid.Row="2" Visibility="Collapsed">
+                    <StackPanel Spacing="18">
+                        <TextBlock Text="Devices" Style="{StaticResource ApplePageTitleStyle}"/>
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Title="Apple USB &amp; Drivers" Message="{x:Bind ViewModel.AppleDriverStatus, Mode=OneWay}"/>
+                        <Border Style="{StaticResource HeroAccentCardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Instant Wi-Fi Share (iPhone Safari — No App Needed)" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBox Header="Safari URL" Text="{x:Bind ViewModel.WebBridgeUrl, Mode=OneWay}" IsReadOnly="True" Width="260" CornerRadius="10"/>
+                                    <TextBox Header="6-Digit PIN" Text="{x:Bind ViewModel.WebBridgePin, Mode=OneWay}" IsReadOnly="True" Width="120" FontFamily="Consolas" FontWeight="Bold" CornerRadius="10"/>
+                                    <Button Content="Start Wi-Fi Share" Style="{StaticResource ApplePillButtonStyle}" Click="StartWebBridge_Click" VerticalAlignment="Bottom"/>
+                                    <Button Content="Stop" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="StopWebBridge_Click" VerticalAlignment="Bottom"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <TextBlock Text="Discovered Devices" Style="{StaticResource AppleSectionTitleStyle}" VerticalAlignment="Center"/>
+                                    <Button Content="Scan Now" Style="{StaticResource ApplePillButtonStyle}" HorizontalAlignment="Right" Click="RefreshDevices_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                </Grid>
+                                <ListView x:Name="DiscoveredDevicesList" ItemsSource="{x:Bind ViewModel.DiscoveredDevices, Mode=OneWay}" SelectionMode="Single">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Padding="6" Spacing="2">
+                                                <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding ConnectionMode}" Opacity="0.7"/>
+                                                <TextBlock Text="{Binding ModelName}" Opacity="0.6"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Connect Selected (No PIN if USB)" Style="{StaticResource ApplePillButtonStyle}" Click="ConnectSelected_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                    <TextBox x:Name="PairingPinBox" PlaceholderText="6-digit PIN (Companion)" Width="200" CornerRadius="10"/>
+                                    <Button Content="Start Wi-Fi Pairing" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="StartPairing_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                    <Button Content="Verify PIN" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="CompletePairing_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 3. PHOTOS & VIDEOS -->
+                <Grid x:Name="MediaPanel" Grid.Row="2" Visibility="Collapsed" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Photos &amp; Videos" Style="{StaticResource ApplePageTitleStyle}"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10">
+                        <TextBox x:Name="MediaSearchBox" PlaceholderText="Search photos &amp; videos..." Width="220" CornerRadius="10" Text="{x:Bind ViewModel.MediaSearchQuery, Mode=TwoWay}" TextChanged="MediaFilter_Changed"/>
+                        <ComboBox x:Name="MediaCatFilterCombo" Width="150" CornerRadius="10" SelectedIndex="{x:Bind ViewModel.MediaCategoryFilterIndex, Mode=TwoWay}" SelectionChanged="MediaFilter_Changed">
+                            <ComboBoxItem Content="All Media"/>
+                            <ComboBoxItem Content="Photos"/>
+                            <ComboBoxItem Content="Videos"/>
+                            <ComboBoxItem Content="Screenshots"/>
+                        </ComboBox>
+                        <ComboBox x:Name="MediaOutputModeCombo" Width="280" CornerRadius="10" SelectedIndex="0" SelectionChanged="OutputModeCombo_SelectionChanged" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}">
+                            <ComboBoxItem Content="Compressed JPEG/WebP Only (1 file)"/>
+                            <ComboBoxItem Content="Original iPhone Format (.HEIC/.JPG/.MOV — 1 file)"/>
+                            <ComboBoxItem Content="Keep Both Original &amp; Compressed (2 files)"/>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
+                        <Button Content="Load USB Camera Roll" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="RefreshDevices_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Select All" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="SelectAllMedia_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Clear" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="ClearMediaSelection_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Transfer Selected" Style="{StaticResource ApplePillButtonStyle}" Click="TransferSelectedMedia_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="3" Text="{x:Bind ViewModel.MediaSelectionSummary, Mode=OneWay}" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                    <Border Grid.Row="4" Style="{StaticResource CardBorderStyle}">
+                        <ListView ItemsSource="{x:Bind ViewModel.FilteredMediaItems, Mode=OneWay}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="12" Padding="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding FileName}" VerticalAlignment="Center" FontWeight="Medium"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" VerticalAlignment="Center" Opacity="0.75"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding DimensionsFormatted}" VerticalAlignment="Center" Opacity="0.6"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+
+                <!-- 4. FILES & APPS -->
+                <Grid x:Name="FilesPanel" Grid.Row="2" Visibility="Collapsed" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Files &amp; App Folders" Style="{StaticResource ApplePageTitleStyle}"/>
+                    <InfoBar Grid.Row="1" IsOpen="True" IsClosable="False" Severity="Informational" Title="Keep iPhone Unlocked During USB App Transfers"
+                             Message="Lists folders &amp; files from File-Sharing apps and unencrypted Apple backups in exact original format. For any folder in the iPhone Files app ('On My iPhone'), use Instant Wi-Fi Share on Overview."/>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
+                        <TextBox x:Name="FilesSearchBox" PlaceholderText="Search file or folder..." Width="240" CornerRadius="10" Text="{x:Bind ViewModel.FilesSearchQuery, Mode=TwoWay}" TextChanged="FilesFilter_Changed"/>
+                        <Button Content="Scan App Folders" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="ScanFiles_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Select All" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="SelectAllFiles_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Clear" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="ClearFilesSelection_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Transfer Selected (Original)" Style="{StaticResource ApplePillButtonStyle}" Click="TransferSelectedFiles_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="3" Text="{x:Bind ViewModel.FilesSelectionSummary, Mode=OneWay}" Style="{StaticResource AppleMutedCaptionStyle}"/>
+                    <Border Grid.Row="4" Style="{StaticResource CardBorderStyle}">
+                        <ListView ItemsSource="{x:Bind ViewModel.FilteredFileItems, Mode=OneWay}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="12" Padding="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding FileName}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding FolderDisplay}" VerticalAlignment="Center" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding CategoryName}" VerticalAlignment="Center" Opacity="0.7"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding SizeFormatted}" VerticalAlignment="Center" Opacity="0.7"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+
+                <!-- 5. WHATSAPP -->
+                <ScrollViewer x:Name="WhatsAppPanel" Grid.Row="2" Visibility="Collapsed">
+                    <StackPanel Spacing="18">
+                        <TextBlock Text="WhatsApp Sync" Style="{StaticResource ApplePageTitleStyle}"/>
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Title="One-Click Whole WhatsApp Sync"
+                                 Message="Create an unencrypted backup in iTunes once, then click 'Sync Whole WhatsApp Backup' to extract ALL WhatsApp photos, videos, voice notes, documents, and ChatStorage.sqlite into one folder."/>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="One-Click Sync Actions" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Sync Whole WhatsApp Backup" Style="{StaticResource ApplePillButtonStyle}" Click="SyncWholeWhatsApp_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                    <Button Content="Sync Exports Folder..." Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="SyncWhatsAppFolder_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                    <Button Content="Import Chat .zip..." Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="ImportWhatsAppZip_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                    <Button Content="Open iTunes" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="OpenItunes_Click"/>
+                                </StackPanel>
+                                <TextBlock Text="{x:Bind ViewModel.WhatsAppStatusText, Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Export Individual Chats on iPhone" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.WhatsAppGuideSteps}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 6. COMPRESSION -->
+                <ScrollViewer x:Name="CompressionPanel" Grid.Row="2" Visibility="Collapsed">
+                    <StackPanel Spacing="18">
+                        <TextBlock Text="Smart Compression" Style="{StaticResource ApplePageTitleStyle}"/>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Output &amp; Quality" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <ComboBox x:Name="OutputPrefCombo" Header="Files Kept on Your PC" SelectedIndex="0" CornerRadius="10" SelectionChanged="OutputModeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Compressed Only (1 file per photo — saves PC storage)"/>
+                                    <ComboBoxItem Content="Original Only (1 file per photo — untouched bytes)"/>
+                                    <ComboBoxItem Content="Keep Both Original &amp; Compressed (2 files)"/>
+                                </ComboBox>
+                                <ComboBox x:Name="CompressionModeCombo" Header="Compression Algorithm" SelectedIndex="2" CornerRadius="10" SelectionChanged="CompressionModeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Original Quality (Bit-Exact SHA-256)"/>
+                                    <ComboBoxItem Content="Lossless Compression (Zstandard / Exact)"/>
+                                    <ComboBoxItem Content="Smart Compression (Configurable Quality)"/>
+                                </ComboBox>
+                                <Slider Header="Smart Quality Target (%)" Minimum="80" Maximum="100" StepFrequency="5" Value="{x:Bind ViewModel.SmartQualityPercent, Mode=TwoWay}"/>
+                                <CheckBox Content="Preserve EXIF Metadata" IsChecked="{x:Bind ViewModel.PreserveExifMetadata, Mode=TwoWay}"/>
+                                <CheckBox Content="Preserve Original Timestamps" IsChecked="{x:Bind ViewModel.PreserveTimestamps, Mode=TwoWay}"/>
+                                <Button Content="Test Real Sample Estimate..." Style="{StaticResource ApplePillButtonStyle}" Click="EstimateSample_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                                <TextBlock Text="{x:Bind ViewModel.CompressionEstimateSummary, Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 7. ACTIVITY -->
+                <Grid x:Name="TransfersPanel" Grid.Row="2" Visibility="Collapsed" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Transfer Activity" Style="{StaticResource ApplePageTitleStyle}"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10">
+                        <Button Content="Retry Failed" Style="{StaticResource ApplePillButtonStyle}" Click="RetryFailed_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        <Button Content="Cancel Active" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="CancelTransfer_Click"/>
+                        <Button Content="Open Folder" Style="{StaticResource AppleSecondaryPillButtonStyle}" Click="OpenDestination_Click"/>
+                    </StackPanel>
+                    <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}">
+                        <ListView ItemsSource="{x:Bind ViewModel.TransferHistory, Mode=OneWay}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="12" Padding="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="2*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="2*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Status}"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding OriginalSize}"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding ErrorMessage}" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+
+                <!-- 8. BACKUPS -->
+                <ScrollViewer x:Name="BackupsPanel" Grid.Row="2" Visibility="Collapsed">
+                    <StackPanel Spacing="18">
+                        <TextBlock Text="Backups" Style="{StaticResource ApplePageTitleStyle}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Button Content="Create iBridge Backup from Folder..." Style="{StaticResource ApplePillButtonStyle}" Click="CreateBackup_Click" IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="iBridge Verified Backups" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <ListView ItemsSource="{x:Bind ViewModel.Backups, Mode=OneWay}" MaxHeight="200">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Padding="4">
+                                                <TextBlock Text="{Binding BackupId}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding DestinationPath}" Opacity="0.7"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Detected Apple MobileSync Device Backups" Style="{StaticResource AppleSectionTitleStyle}"/>
+                                <ListView ItemsSource="{x:Bind ViewModel.AppleBackups, Mode=OneWay}" MaxHeight="200">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Padding="4">
+                                                <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding BackupFolderPath}" Opacity="0.7"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 9. PREFERENCES -->
+                <ScrollViewer x:Name="SettingsPanel" Grid.Row="2" Visibility="Collapsed">
+                    <StackPanel Spacing="18">
+                        <TextBlock Text="Preferences" Style="{StaticResource ApplePageTitleStyle}"/>
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBox Header="Destination Folder" Text="{x:Bind ViewModel.DestinationRoot, Mode=TwoWay}" CornerRadius="10"/>
+                                <ComboBox x:Name="OrgModeCombo" Header="Folder Organization" SelectedIndex="0" CornerRadius="10" SelectionChanged="OrgModeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="By Category"/>
+                                    <ComboBoxItem Content="By Date (YYYY / YYYY-MM)"/>
+                                    <ComboBoxItem Content="By Original Folder"/>
+                                    <ComboBoxItem Content="By Source App"/>
+                                    <ComboBoxItem Content="Keep Original Structure"/>
+                                </ComboBox>
+                                <ComboBox x:Name="DupPolicyCombo" Header="Duplicate File Handling" SelectedIndex="0" CornerRadius="10" SelectionChanged="DupPolicyCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Skip Duplicates"/>
+                                    <ComboBoxItem Content="Keep Both"/>
+                                    <ComboBoxItem Content="Replace After Confirmation"/>
+                                    <ComboBoxItem Content="Rename Automatically"/>
+                                </ComboBox>
+                                <ComboBox x:Name="ThemeCombo" Header="Appearance" SelectedIndex="0" CornerRadius="10" SelectionChanged="ThemeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="System Default"/>
+                                    <ComboBoxItem Content="Light"/>
+                                    <ComboBoxItem Content="Dark"/>
+                                </ComboBox>
+                                <Button Content="Save Preferences" Style="{StaticResource ApplePillButtonStyle}" Click="SaveSettings_Click"/>
+                            </StackPanel>
+                        </Border>
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Success" Title="Local-Only Privacy"
+                                 Message="All transfers, compression, and backups stay strictly on your local network or USB. Zero cloud uploads, zero telemetry."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>iBridge.Transfer</RootNamespace>
+    <AssemblyName>iBridge.Transfer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\iBridge.AppleDevice\iBridge.AppleDevice.csproj" />
+    <ProjectReference Include="..\iBridge.Core\iBridge.Core.csproj" />
+    <ProjectReference Include="..\iBridge.Data\iBridge.Data.csproj" />
+    <ProjectReference Include="..\iBridge.Protocol\iBridge.Protocol.csproj" />
+  </ItemGroup>
+</Project>

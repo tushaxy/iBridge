@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ibridge.local/schemas/messages.schema.json",
+  "title": "iBridge IBP/1 Control & Manifest Messages",
+  "type": "object",
+  "properties": {
+    "TransferManifest": {
+      "type": "object",
+      "required": [
+        "transfer_id",
+        "device_id",
+        "filename",
+        "original_size",
+        "transferred_size",
+        "compression_mode",
+        "sha256",
+        "status"
+      ],
+      "properties": {
+        "transfer_id": { "type": "string", "minLength": 1 },
+        "device_id": { "type": "string", "minLength": 1 },
+        "item_id": { "type": "string" },
+        "category": { "type": "string" },
+        "filename": { "type": "string", "minLength": 1 },
+        "relative_source_path": { "type": "string" },
+        "original_size": { "type": "integer", "minimum": 0 },
+        "transferred_size": { "type": "integer", "minimum": 0 },
+        "compressed_size": { "type": ["integer", "null"], "minimum": 0 },
+        "compression_mode": {
+          "type": "string",
+          "enum": ["original", "lossless", "smart"]
+        },
+        "quality_setting": { "type": ["integer", "null"], "minimum": 80, "maximum": 100 },
+        "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "optimized_sha256": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$" },
+        "chunk_size": { "type": "integer", "minimum": 65536 },
+        "verified_chunk_indices": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "transferring", "paused", "verifying", "compressing", "completed", "failed", "cancelled"]
+        },
+        "created_utc": { "type": "string", "format": "date-time" },
+        "completed_utc": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

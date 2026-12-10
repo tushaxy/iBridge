@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/iBridge.App/iBridge.App.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/iBridge.AppleDevice/iBridge.AppleDevice.csproj" />
+    <Project Path="src/iBridge.Compression/iBridge.Compression.csproj" />
+    <Project Path="src/iBridge.Core/iBridge.Core.csproj" />
+    <Project Path="src/iBridge.Data/iBridge.Data.csproj" />
+    <Project Path="src/iBridge.Discovery/iBridge.Discovery.csproj" />
+    <Project Path="src/iBridge.Protocol/iBridge.Protocol.csproj" />
+    <Project Path="src/iBridge.Transfer/iBridge.Transfer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/iBridge.Tests/iBridge.Tests.csproj" />
+  </Folder>
+</Solution>
