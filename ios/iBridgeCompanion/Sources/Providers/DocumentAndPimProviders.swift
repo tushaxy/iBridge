@@ -52,8 +52,10 @@ public enum PimAndFilesProvider {
         let events = store.events(matching: predicate)
 
         var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//iBridge//Companion//EN"]
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withBasicFormat]
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
 
         for ev in events {
             lines.append("BEGIN:VEVENT")
