@@ -28,6 +28,8 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
         let all = photos.fetchItems()
         let photoItems = all.filter { $0.category == "Photos" }
         let videoItems = all.filter { $0.category == "Videos" }
+        let screenshotItems = all.filter { $0.category == "Screenshots" }
+        let recordingItems = all.filter { $0.category == "ScreenRecordings" }
         return [
             [
                 "category": .string("photos"),
@@ -46,13 +48,37 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
                 "estimated_transfer_bytes": .int(videoItems.reduce(0) { $0 + $1.sizeBytes }),
                 "supported_transfer_method": .string("PhotoKit over TLS 1.3"),
                 "support_level": .string("supported")
+            ],
+            [
+                "category": .string("screenshots"),
+                "display_name": .string("Screenshots"),
+                "item_count": .int(Int64(screenshotItems.count)),
+                "total_size_bytes": .int(screenshotItems.reduce(0) { $0 + $1.sizeBytes }),
+                "estimated_transfer_bytes": .int(screenshotItems.reduce(0) { $0 + $1.sizeBytes }),
+                "supported_transfer_method": .string("PhotoKit over TLS 1.3"),
+                "support_level": .string("supported")
+            ],
+            [
+                "category": .string("screen_recordings"),
+                "display_name": .string("Screen Recordings"),
+                "item_count": .int(Int64(recordingItems.count)),
+                "total_size_bytes": .int(recordingItems.reduce(0) { $0 + $1.sizeBytes }),
+                "estimated_transfer_bytes": .int(recordingItems.reduce(0) { $0 + $1.sizeBytes }),
+                "supported_transfer_method": .string("PhotoKit over TLS 1.3"),
+                "support_level": .string("supported")
             ]
         ]
     }
 
     func listItems(category: String, offset: Int, limit: Int) -> (total: Int, items: [RemoteFileItemDTO]) {
         let fmt = ISO8601DateFormatter()
-        let target = category.lowercased() == "videos" ? "Videos" : "Photos"
+        let target: String
+        switch category.lowercased() {
+        case "videos": target = "Videos"
+        case "screenshots": target = "Screenshots"
+        case "screen_recordings": target = "ScreenRecordings"
+        default: target = "Photos"
+        }
         let filtered = photos.fetchItems().filter { $0.category == target }
         let dtos = filtered.dropFirst(offset).prefix(limit).map { item in
             RemoteFileItemDTO(

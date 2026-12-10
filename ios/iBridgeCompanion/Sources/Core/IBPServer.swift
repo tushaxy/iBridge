@@ -32,6 +32,7 @@ public final class IBPServer: @unchecked Sendable {
     private let keychain: KeychainStore
     private let deviceId: String
     private let serverSpkiSha256: String
+    private let tlsIdentity: SecIdentity?
     private let dataSource: IBPCatalogDataSource
     private let pinProvider: @Sendable () -> String
 
@@ -63,14 +64,13 @@ public final class IBPServer: @unchecked Sendable {
             self.trustedClientSpkis = Set(peers)
         }
 
-        if let savedFp = keychain.getData(forKey: "server_spki_sha256"),
-           let fpStr = String(data: savedFp, encoding: .utf8) {
-            self.serverSpkiSha256 = fpStr
+        if let idBundle = TlsIdentityStore.loadOrCreateIdentity(keychain: keychain) {
+            self.tlsIdentity = idBundle.identity
+            self.serverSpkiSha256 = idBundle.spkiSha256
         } else {
+            self.tlsIdentity = nil
             let seed = SHA256.hash(data: Data(deviceId.utf8))
-            let fp = seed.map { String(format: "%02x", $0) }.joined()
-            try? keychain.setData(Data(fp.utf8), forKey: "server_spki_sha256")
-            self.serverSpkiSha256 = fp
+            self.serverSpkiSha256 = seed.map { String(format: "%02x", $0) }.joined()
         }
     }
 
@@ -79,6 +79,10 @@ public final class IBPServer: @unchecked Sendable {
 
     public func makeTlsParameters() -> NWParameters {
         let tlsOptions = NWProtocolTLS.Options()
+        if let tlsIdentity, let nwIdentity = sec_identity_create(tlsIdentity) {
+            sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, nwIdentity)
+        }
+        sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, false)
         sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
         sec_protocol_options_set_max_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv13)
         return NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
@@ -256,10 +260,14 @@ public final class IBPServer: @unchecked Sendable {
 
             case "LIST_ITEMS":
                 var cat = "photos"
-                if case let .object(o)? = envelope.body, case let .string(c)? = o["category"] {
-                    cat = c
+                var offset = 0
+                var limit = 500
+                if case let .object(o)? = envelope.body {
+                    if case let .string(c)? = o["category"] { cat = c }
+                    if case let .int(off)? = o["offset"] { offset = max(0, Int(off)) }
+                    if case let .int(lim)? = o["limit"] { limit = max(1, min(2000, Int(lim))) }
                 }
-                let result = dataSource.listItems(category: cat, offset: 0, limit: 500)
+                let result = dataSource.listItems(category: cat, offset: offset, limit: limit)
                 let respObj: [String: AnyCodableValue] = [
                     "category": .string(cat),
                     "total_count": .int(Int64(result.total)),
@@ -287,7 +295,11 @@ public final class IBPServer: @unchecked Sendable {
                     await sendError(reqId: envelope.request_id, code: "BAD_REQUEST", msg: "Missing item_id", on: connection)
                     return
                 }
-                let chunkSize = 256 * 1024
+                var reqChunkSize = 256 * 1024
+                if case let .int(cs)? = body["chunk_size"] {
+                    reqChunkSize = max(65536, min(4 * 1024 * 1024, Int(cs)))
+                }
+                let chunkSize = reqChunkSize
                 let fileSha = (try? await dataSource.computeItemSha256(itemId: itemId)) ?? ""
                 var allBytes = Data()
                 try? await dataSource.streamItemChunks(itemId: itemId, chunkSize: chunkSize) { chunk in
@@ -300,6 +312,11 @@ public final class IBPServer: @unchecked Sendable {
                     "file_sha256": .string(fileSha),
                     "chunk_size": .int(Int64(chunkSize))
                 ]), on: connection)
+
+                if allBytes.isEmpty {
+                    await sendOkValue(reqId: envelope.request_id, value: .object(["completed": .bool(true)]), on: connection)
+                    return
+                }
 
                 var offset = 0
                 var idx = 0

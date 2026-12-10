@@ -27,7 +27,7 @@ public final class PhotoLibraryProvider: ObservableObject {
         return status
     }
 
-    public func fetchItems(limit: Int = 500) -> [PhotoCatalogItem] {
+    public func fetchItems(limit: Int = 5000) -> [PhotoCatalogItem] {
         guard authorizationStatus == .authorized || authorizationStatus == .limited else {
             return []
         }

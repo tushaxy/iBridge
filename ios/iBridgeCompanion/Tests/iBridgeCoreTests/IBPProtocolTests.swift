@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import iBridgeCore
 
 final class IBPProtocolTests: XCTestCase {
