@@ -998,7 +998,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                                                 device, _deviceRepo, _identityCert!, token).ConfigureAwait(false);
 
                                             writtenBytes = 0;
-                                            _ = hasher.GetHashAndReset();
+                                            hasher.GetHashAndReset();
                                             await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
                                             var startResp = await client.StartAndStreamFileAsync(
                                                 new StartTransferRequest(txId, item.ItemId, chunkSize, 0, []),
