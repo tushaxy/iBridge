@@ -353,6 +353,7 @@ struct CompanionDashboardView: View {
                 }
             }
             .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = true
                 stagedFilesCount = PimAndFilesProvider.enumerateAccessibleFiles().count
                 if photos.authorizationStatus == .authorized || photos.authorizationStatus == .limited {
                     Task {
@@ -363,6 +364,9 @@ struct CompanionDashboardView: View {
                     }
                 }
                 startServerIfNeeded()
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
             }
         }
     }

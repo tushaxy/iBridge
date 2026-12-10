@@ -952,111 +952,140 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     new ParallelOptions { MaxDegreeOfParallelism = streamConcurrency, CancellationToken = ct },
                     async (_, token) =>
                     {
-                        await using var client = await IBridgeDeviceClient.ConnectAuthenticatedAsync(
-                            device, _deviceRepo, _identityCert!, token).ConfigureAwait(false);
-
-                        while (workQueue.TryDequeue(out var item))
+                        IBridgeDeviceClient? client = null;
+                        try
                         {
-                            token.ThrowIfCancellationRequested();
-                            var txId = $"wifi_{Guid.NewGuid():N}";
-                            string? partPath = null;
-                            string? finalDestPath = null;
-                            bool keepAtFinal = !useCompression || keepBoth;
-
-                            try
+                            while (workQueue.TryDequeue(out var item))
                             {
-                                if (keepAtFinal)
+                                token.ThrowIfCancellationRequested();
+                                var txId = $"wifi_{Guid.NewGuid():N}";
+                                string? partPath = null;
+                                string? finalDestPath = null;
+                                bool keepAtFinal = !useCompression || keepBoth;
+
+                                try
                                 {
-                                    var candidateOrig = organizer.ResolveTargetPath(settings, deviceName, item, isOptimizedCopy: false);
-                                    var (finalOrig, skip) = organizer.ApplyDuplicatePolicy(candidateOrig, item.Sha256, settings.DuplicatePolicy);
-                                    if (skip)
+                                    if (keepAtFinal)
                                     {
-                                        addCompletedBytes(item.SizeBytes);
-                                        var done = incrementDone();
-                                        ReportLiveProgress(item.FileName, done, totalCount, getCounters().Bytes, totalBytes, sw.Elapsed);
-                                        continue;
+                                        var candidateOrig = organizer.ResolveTargetPath(settings, deviceName, item, isOptimizedCopy: false);
+                                        var (finalOrig, skip) = organizer.ApplyDuplicatePolicy(candidateOrig, item.Sha256, settings.DuplicatePolicy);
+                                        if (skip)
+                                        {
+                                            addCompletedBytes(item.SizeBytes);
+                                            var done = incrementDone();
+                                            ReportLiveProgress(item.FileName, done, totalCount, getCounters().Bytes, totalBytes, sw.Elapsed);
+                                            continue;
+                                        }
+
+                                        Directory.CreateDirectory(Path.GetDirectoryName(finalOrig)!);
+                                        finalDestPath = finalOrig;
+                                        partPath = finalOrig + $".{txId[..12]}.ibridge.part";
+                                    }
+                                    else
+                                    {
+                                        partPath = Path.Combine(stageRoot, $"{txId}_{SafePathValidator.SanitizeFileName(item.FileName)}");
                                     }
 
-                                    Directory.CreateDirectory(Path.GetDirectoryName(finalOrig)!);
-                                    finalDestPath = finalOrig;
-                                    partPath = finalOrig + $".{txId[..12]}.ibridge.part";
-                                }
-                                else
-                                {
-                                    partPath = Path.Combine(stageRoot, $"{txId}_{SafePathValidator.SanitizeFileName(item.FileName)}");
-                                }
+                                    string serverSha = item.Sha256 ?? string.Empty;
+                                    long writtenBytes = 0;
+                                    using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-                                string serverSha = item.Sha256 ?? string.Empty;
-                                long writtenBytes = 0;
-                                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-                                {
-                                    await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
-                                    var startResp = await client.StartAndStreamFileAsync(
-                                        new StartTransferRequest(txId, item.ItemId, chunkSize, 0, []),
-                                        async (hdr, chunk) =>
+                                    for (int attempt = 0; attempt < 2; attempt++)
+                                    {
+                                        try
                                         {
-                                            if (hdr.Offset != fs.Position) fs.Position = hdr.Offset;
-                                            await fs.WriteAsync(chunk, token).ConfigureAwait(false);
-                                            hasher.AppendData(chunk.Span);
-                                            writtenBytes += chunk.Length;
-                                            if (!string.IsNullOrEmpty(hdr.FileSha256)) serverSha = hdr.FileSha256;
+                                            client ??= await IBridgeDeviceClient.ConnectAuthenticatedAsync(
+                                                device, _deviceRepo, _identityCert!, token).ConfigureAwait(false);
 
-                                            addCompletedBytes(chunk.Length);
-                                            var cur = getCounters();
-                                            ReportLiveProgress(item.FileName, cur.Count, totalCount, cur.Bytes, totalBytes, sw.Elapsed);
-                                        },
+                                            writtenBytes = 0;
+                                            _ = hasher.GetHashAndReset();
+                                            await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
+                                            var startResp = await client.StartAndStreamFileAsync(
+                                                new StartTransferRequest(txId, item.ItemId, chunkSize, 0, []),
+                                                async (hdr, chunk) =>
+                                                {
+                                                    if (hdr.Offset != fs.Position) fs.Position = hdr.Offset;
+                                                    await fs.WriteAsync(chunk, token).ConfigureAwait(false);
+                                                    hasher.AppendData(chunk.Span);
+                                                    writtenBytes += chunk.Length;
+                                                    if (!string.IsNullOrEmpty(hdr.FileSha256)) serverSha = hdr.FileSha256;
+
+                                                    addCompletedBytes(chunk.Length);
+                                                    var cur = getCounters();
+                                                    ReportLiveProgress(item.FileName, cur.Count, totalCount, cur.Bytes, totalBytes, sw.Elapsed);
+                                                },
+                                                token).ConfigureAwait(false);
+
+                                            await fs.FlushAsync(token).ConfigureAwait(false);
+                                            if (string.IsNullOrEmpty(serverSha)) serverSha = startResp.FileSha256;
+                                            break;
+                                        }
+                                        catch (Exception ex) when (attempt == 0 &&
+                                            ex is IOException or System.Net.Sockets.SocketException or IBridgeException { Error.Code: IBridgeErrorCode.TransferInterrupted or IBridgeErrorCode.ConnectionTimeout })
+                                        {
+                                            if (writtenBytes > 0) addCompletedBytes(-writtenBytes);
+                                            if (client is not null)
+                                            {
+                                                try { await client.DisposeAsync().ConfigureAwait(false); } catch { }
+                                                client = null;
+                                            }
+                                            await Task.Delay(250, token).ConfigureAwait(false);
+                                        }
+                                    }
+
+                                    var actualSha = Convert.ToHexStringLower(hasher.GetHashAndReset());
+                                    if (!string.IsNullOrWhiteSpace(serverSha) &&
+                                        !string.Equals(actualSha, serverSha, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        throw new IBridgeException(IBridgeErrorCode.IntegrityVerificationFailed, item.FileName);
+                                    }
+
+                                    var outputPath = partPath;
+                                    if (keepAtFinal && finalDestPath is not null)
+                                    {
+                                        File.Move(partPath, finalDestPath, overwrite: true);
+                                        outputPath = finalDestPath;
+                                        partPath = null;
+                                    }
+
+                                    await channel.Writer.WriteAsync(
+                                        (item with { SizeBytes = writtenBytes > 0 ? writtenBytes : item.SizeBytes, Sha256 = actualSha },
+                                         outputPath,
+                                         actualSha,
+                                         keepAtFinal),
                                         token).ConfigureAwait(false);
-
-                                    await fs.FlushAsync(token).ConfigureAwait(false);
-                                    if (string.IsNullOrEmpty(serverSha)) serverSha = startResp.FileSha256;
                                 }
-
-                                var actualSha = Convert.ToHexStringLower(hasher.GetHashAndReset());
-                                if (!string.IsNullOrWhiteSpace(serverSha) &&
-                                    !string.Equals(actualSha, serverSha, StringComparison.OrdinalIgnoreCase))
+                                catch (OperationCanceledException) { throw; }
+                                catch (Exception ex)
                                 {
-                                    throw new IBridgeException(IBridgeErrorCode.IntegrityVerificationFailed, item.FileName);
+                                    if (partPath is not null && File.Exists(partPath))
+                                    {
+                                        try { File.Delete(partPath); } catch { }
+                                    }
+                                    Interlocked.Increment(ref failedCount);
+                                    App.LogCrash($"Wi-Fi transfer failed for {item.FileName}", ex);
+                                    var failManifest = new TransferManifest
+                                    {
+                                        TransferId = txId,
+                                        DeviceId = item.DeviceId,
+                                        ItemId = item.ItemId,
+                                        Category = item.Category,
+                                        FileName = item.FileName,
+                                        OriginalSize = item.SizeBytes,
+                                        CompressionMode = settings.Compression.Mode,
+                                        Status = TransferStatus.Failed,
+                                        ErrorMessage = ex.Message
+                                    };
+                                    _transferRepo.UpsertTransferItem(failManifest);
+                                    AddHistoryEntryThrottled(failManifest);
                                 }
-
-                                var outputPath = partPath;
-                                if (keepAtFinal && finalDestPath is not null)
-                                {
-                                    File.Move(partPath, finalDestPath, overwrite: true);
-                                    outputPath = finalDestPath;
-                                    partPath = null;
-                                }
-
-                                await channel.Writer.WriteAsync(
-                                    (item with { SizeBytes = writtenBytes > 0 ? writtenBytes : item.SizeBytes, Sha256 = actualSha },
-                                     outputPath,
-                                     actualSha,
-                                     keepAtFinal),
-                                    token).ConfigureAwait(false);
                             }
-                            catch (OperationCanceledException) { throw; }
-                            catch (Exception ex)
+                        }
+                        finally
+                        {
+                            if (client is not null)
                             {
-                                if (partPath is not null && File.Exists(partPath))
-                                {
-                                    try { File.Delete(partPath); } catch { }
-                                }
-                                Interlocked.Increment(ref failedCount);
-                                App.LogCrash($"Wi-Fi transfer failed for {item.FileName}", ex);
-                                var failManifest = new TransferManifest
-                                {
-                                    TransferId = txId,
-                                    DeviceId = item.DeviceId,
-                                    ItemId = item.ItemId,
-                                    Category = item.Category,
-                                    FileName = item.FileName,
-                                    OriginalSize = item.SizeBytes,
-                                    CompressionMode = settings.Compression.Mode,
-                                    Status = TransferStatus.Failed,
-                                    ErrorMessage = ex.Message
-                                };
-                                _transferRepo.UpsertTransferItem(failManifest);
-                                AddHistoryEntryThrottled(failManifest);
+                                try { await client.DisposeAsync().ConfigureAwait(false); } catch { }
                             }
                         }
                     }).ConfigureAwait(false);
@@ -1218,18 +1247,48 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private DateTime _lastUiProgressTick = DateTime.MinValue;
+    private DateTime _speedWindowStartUtc = DateTime.MinValue;
+    private long _speedWindowStartBytes;
+    private double _rollingBps;
+    private readonly object _progressRateGate = new();
 
     private void ReportLiveProgress(string fileName, int doneCount, int totalCount, long bytesDone, long totalBytes, TimeSpan elapsed)
     {
         var now = DateTime.UtcNow;
-        if (doneCount < totalCount && (now - _lastUiProgressTick).TotalMilliseconds < 80)
+        double bps;
+        lock (_progressRateGate)
         {
-            return;
+            if (doneCount < totalCount && (now - _lastUiProgressTick).TotalMilliseconds < 100)
+            {
+                return;
+            }
+            _lastUiProgressTick = now;
+
+            if (_speedWindowStartUtc == DateTime.MinValue || bytesDone < _speedWindowStartBytes)
+            {
+                _speedWindowStartUtc = now;
+                _speedWindowStartBytes = bytesDone;
+                _rollingBps = bytesDone / Math.Max(0.25, elapsed.TotalSeconds);
+            }
+            else
+            {
+                var windowSec = (now - _speedWindowStartUtc).TotalSeconds;
+                if (windowSec >= 1.2)
+                {
+                    var instBps = Math.Max(0, bytesDone - _speedWindowStartBytes) / windowSec;
+                    _rollingBps = _rollingBps > 0 ? (_rollingBps * 0.4 + instBps * 0.6) : instBps;
+                    _speedWindowStartUtc = now;
+                    _speedWindowStartBytes = bytesDone;
+                }
+                else if (_rollingBps <= 0)
+                {
+                    _rollingBps = bytesDone / Math.Max(0.25, elapsed.TotalSeconds);
+                }
+            }
+            bps = _rollingBps;
         }
-        _lastUiProgressTick = now;
 
         var pct = totalBytes > 0 ? Math.Clamp(bytesDone * 100.0 / totalBytes, 0, 100) : 0;
-        var bps = bytesDone / Math.Max(0.1, elapsed.TotalSeconds);
         var remBytes = Math.Max(0, totalBytes - bytesDone);
         var eta = bps > 1024 ? TimeSpan.FromSeconds(remBytes / bps) : TimeSpan.Zero;
 

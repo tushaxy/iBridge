@@ -300,49 +300,72 @@ public final class IBPServer: @unchecked Sendable {
                     reqChunkSize = max(65536, min(4 * 1024 * 1024, Int(cs)))
                 }
                 let chunkSize = reqChunkSize
-                // Single-pass stream + SHA-256 so PhotoKit assets are never fetched/read twice.
-                var hasher = SHA256()
-                var allBytes = Data()
-                try? await dataSource.streamItemChunks(itemId: itemId, chunkSize: chunkSize) { chunk in
-                    hasher.update(data: chunk)
-                    allBytes.append(chunk)
-                }
-                let fileSha = hasher.finalize().map { String(format: "%02x", $0) }.joined()
 
+                // Send initial response immediately, then stream with 1-chunk lookahead (<= 2 MB RAM)
+                // so large 4K videos never stall or exhaust iPhone memory.
                 await sendOkValue(reqId: envelope.request_id, value: .object([
                     "transfer_id": .string(txId),
-                    "file_total_size": .int(Int64(allBytes.count)),
-                    "file_sha256": .string(fileSha),
+                    "file_total_size": .int(0),
+                    "file_sha256": .string(""),
                     "chunk_size": .int(Int64(chunkSize))
                 ]), on: connection)
 
-                if allBytes.isEmpty {
-                    await sendOkValue(reqId: envelope.request_id, value: .object(["completed": .bool(true)]), on: connection)
-                    return
-                }
+                var hasher = SHA256()
+                var pendingChunk: Data? = nil
+                var totalSent: Int64 = 0
+                var chunkIndex = 0
 
-                var offset = 0
-                var idx = 0
-                while offset < allBytes.count {
-                    let end = min(offset + chunkSize, allBytes.count)
-                    let slice = Data(allBytes[offset..<end])
-                    let chunkSha = SHA256.hash(data: slice).map { String(format: "%02x", $0) }.joined()
-                    let isFinal = end >= allBytes.count
-                    let hdr = ChunkHeaderMessage(
-                        transfer_id: txId,
-                        chunk_index: idx,
-                        offset: Int64(offset),
-                        length: slice.count,
-                        chunk_sha256: chunkSha,
-                        file_total_size: Int64(allBytes.count),
-                        file_sha256: isFinal ? fileSha : nil
-                    )
-                    if let hdrData = try? JSONEncoder().encode(hdr) {
-                        await sendFrame(IBPFrame(type: .chunkHeader, flags: isFinal ? [.finalFrame] : [], streamId: 1, payload: hdrData), on: connection)
-                        await sendFrame(IBPFrame(type: .chunkPayload, flags: [], streamId: 1, payload: slice), on: connection)
+                do {
+                    try await dataSource.streamItemChunks(itemId: itemId, chunkSize: chunkSize) { chunk in
+                        hasher.update(data: chunk)
+                        if let ready = pendingChunk {
+                            let offset = totalSent
+                            totalSent += Int64(ready.count)
+                            let chunkSha = SHA256.hash(data: ready).map { String(format: "%02x", $0) }.joined()
+                            let hdr = ChunkHeaderMessage(
+                                transfer_id: txId,
+                                chunk_index: chunkIndex,
+                                offset: offset,
+                                length: ready.count,
+                                chunk_sha256: chunkSha,
+                                file_total_size: 0,
+                                file_sha256: nil
+                            )
+                            if let hdrData = try? JSONEncoder().encode(hdr) {
+                                await self.sendFrame(IBPFrame(type: .chunkHeader, flags: [], streamId: 1, payload: hdrData), on: connection)
+                                await self.sendFrame(IBPFrame(type: .chunkPayload, flags: [], streamId: 1, payload: ready), on: connection)
+                            }
+                            chunkIndex += 1
+                        }
+                        pendingChunk = chunk
                     }
-                    offset = end
-                    idx += 1
+
+                    let fileSha = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+                    if let last = pendingChunk {
+                        let offset = totalSent
+                        totalSent += Int64(last.count)
+                        let chunkSha = SHA256.hash(data: last).map { String(format: "%02x", $0) }.joined()
+                        let hdr = ChunkHeaderMessage(
+                            transfer_id: txId,
+                            chunk_index: chunkIndex,
+                            offset: offset,
+                            length: last.count,
+                            chunk_sha256: chunkSha,
+                            file_total_size: totalSent,
+                            file_sha256: fileSha
+                        )
+                        if let hdrData = try? JSONEncoder().encode(hdr) {
+                            await sendFrame(IBPFrame(type: .chunkHeader, flags: [.finalFrame], streamId: 1, payload: hdrData), on: connection)
+                            await sendFrame(IBPFrame(type: .chunkPayload, flags: [], streamId: 1, payload: last), on: connection)
+                        }
+                    } else {
+                        await sendOkValue(reqId: envelope.request_id, value: .object([
+                            "completed": .bool(true),
+                            "file_sha256": .string(fileSha)
+                        ]), on: connection)
+                    }
+                } catch {
+                    await sendError(reqId: envelope.request_id, code: "TRANSFER_FAILED", msg: error.localizedDescription, on: connection)
                 }
 
             default:
