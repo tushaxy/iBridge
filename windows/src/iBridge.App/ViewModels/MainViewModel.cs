@@ -419,12 +419,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             foreach (var cat in cats.Where(c => c.ItemCount > 0))
             {
-                var itemsResp = await client.ListItemsAsync(new ListItemsRequest(cat.Category, 0, 500)).ConfigureAwait(false);
-                foreach (var item in itemsResp.Items)
+                var isMedia = cat.Category is DataCategory.Photos or DataCategory.Videos or DataCategory.Screenshots or DataCategory.ScreenRecordings;
+                int offset = 0;
+                const int pageSize = 500;
+                while (offset < cat.ItemCount)
                 {
-                    var isMedia = cat.Category is DataCategory.Photos or DataCategory.Videos or DataCategory.Screenshots or DataCategory.ScreenRecordings;
-                    var row = CreateTrackedRow(item, isMedia);
-                    if (isMedia) loadedMedia.Add(row); else loadedFiles.Add(row);
+                    var itemsResp = await client.ListItemsAsync(new ListItemsRequest(cat.Category, offset, pageSize)).ConfigureAwait(false);
+                    if (itemsResp.Items.Count == 0) break;
+                    foreach (var item in itemsResp.Items)
+                    {
+                        var row = CreateTrackedRow(item, isMedia);
+                        if (isMedia) loadedMedia.Add(row); else loadedFiles.Add(row);
+                    }
+                    offset += itemsResp.Items.Count;
                 }
             }
 

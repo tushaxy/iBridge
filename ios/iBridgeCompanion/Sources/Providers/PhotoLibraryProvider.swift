@@ -27,14 +27,16 @@ public final class PhotoLibraryProvider: ObservableObject {
         return status
     }
 
-    public func fetchItems(limit: Int = 5000) -> [PhotoCatalogItem] {
+    public func fetchItems(limit: Int = 0) -> [PhotoCatalogItem] {
         guard authorizationStatus == .authorized || authorizationStatus == .limited else {
             return []
         }
 
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.fetchLimit = limit
+        if limit > 0 {
+            options.fetchLimit = limit
+        }
 
         let assets = PHAsset.fetchAssets(with: options)
         var items: [PhotoCatalogItem] = []

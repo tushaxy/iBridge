@@ -2,6 +2,7 @@ import SwiftUI
 import Photos
 import CryptoKit
 import UIKit
+import UniformTypeIdentifiers
 
 final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendable {
     private let photos: PhotoLibraryProvider
@@ -30,7 +31,9 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
         let videoItems = all.filter { $0.category == "Videos" }
         let screenshotItems = all.filter { $0.category == "Screenshots" }
         let recordingItems = all.filter { $0.category == "ScreenRecordings" }
-        return [
+        let localFiles = PimAndFilesProvider.enumerateAccessibleFiles()
+
+        var list: [[String: AnyCodableValue]] = [
             [
                 "category": .string("photos"),
                 "display_name": .string("Photos"),
@@ -68,12 +71,62 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
                 "support_level": .string("supported")
             ]
         ]
+
+        let docDefs: [(String, String)] = [
+            ("documents", "Documents"),
+            ("pdfs", "PDFs"),
+            ("audio", "Audio"),
+            ("whats_app_media", "WhatsApp Exports"),
+            ("contacts", "Contacts"),
+            ("calendars", "Calendars")
+        ]
+        for (catKey, title) in docDefs {
+            let group = localFiles.filter { $0.category == catKey }
+            if !group.isEmpty {
+                list.append([
+                    "category": .string(catKey),
+                    "display_name": .string(title),
+                    "item_count": .int(Int64(group.count)),
+                    "total_size_bytes": .int(group.reduce(0) { $0 + $1.sizeBytes }),
+                    "estimated_transfer_bytes": .int(group.reduce(0) { $0 + $1.sizeBytes }),
+                    "supported_transfer_method": .string("Files & PIM over TLS 1.3"),
+                    "support_level": .string("supported")
+                ])
+            }
+        }
+        return list
     }
 
     func listItems(category: String, offset: Int, limit: Int) -> (total: Int, items: [RemoteFileItemDTO]) {
         let fmt = ISO8601DateFormatter()
+        let lowerCat = category.lowercased()
+        let devId = UIDevice.current.identifierForVendor?.uuidString ?? "ios"
+
+        if ["documents", "pdfs", "audio", "whats_app_media", "contacts", "calendars"].contains(lowerCat) {
+            let filtered = PimAndFilesProvider.enumerateAccessibleFiles().filter { $0.category == lowerCat }
+            let dtos = filtered.dropFirst(offset).prefix(limit).map { f in
+                RemoteFileItemDTO(
+                    item_id: f.id,
+                    device_id: devId,
+                    category: lowerCat,
+                    file_name: f.fileName,
+                    relative_path: f.relativePath,
+                    source_app: f.sourceApp,
+                    mime_type: f.mimeType,
+                    size_bytes: f.sizeBytes,
+                    created_utc: fmt.string(from: f.createdUtc),
+                    modified_utc: fmt.string(from: f.modifiedUtc),
+                    sha256: nil,
+                    width: nil,
+                    height: nil,
+                    duration_seconds: nil
+                )
+            }
+            return (filtered.count, Array(dtos))
+        }
+
         let target: String
-        switch category.lowercased() {
+        switch lowerCat {
         case "videos": target = "Videos"
         case "screenshots": target = "Screenshots"
         case "screen_recordings": target = "ScreenRecordings"
@@ -83,7 +136,7 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
         let dtos = filtered.dropFirst(offset).prefix(limit).map { item in
             RemoteFileItemDTO(
                 item_id: item.id,
-                device_id: UIDevice.current.identifierForVendor?.uuidString ?? "ios",
+                device_id: devId,
                 category: category,
                 file_name: item.fileName,
                 relative_path: item.fileName,
@@ -102,12 +155,24 @@ final class IOSDeviceCatalogDataSource: IBPCatalogDataSource, @unchecked Sendabl
     }
 
     func streamItemChunks(itemId: String, chunkSize: Int, onChunk: @escaping (Data) async throws -> Void) async throws {
+        if itemId.hasPrefix("file:") {
+            let rel = String(itemId.dropFirst(5))
+            let url = PimAndFilesProvider.appDocumentsDirectory().appendingPathComponent(rel)
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            while true {
+                let data = try handle.read(upToCount: chunkSize) ?? Data()
+                if data.isEmpty { break }
+                try await onChunk(data)
+            }
+            return
+        }
         try await photos.streamOriginalAsset(localIdentifier: itemId, chunkSize: chunkSize, onChunk: onChunk)
     }
 
     func computeItemSha256(itemId: String) async throws -> String {
         var hasher = SHA256()
-        try await photos.streamOriginalAsset(localIdentifier: itemId, chunkSize: 512 * 1024) { data in
+        try await streamItemChunks(itemId: itemId, chunkSize: 1024 * 1024) { data in
             hasher.update(data: data)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -153,6 +218,9 @@ struct CompanionDashboardView: View {
     @State private var activePin: String = PairingCryptoSwift.generateSixDigitPin()
     @State private var pinStore: ThreadSafePinStore?
     @State private var photoCount: Int = 0
+    @State private var stagedFilesCount: Int = 0
+    @State private var showFileImporter: Bool = false
+    @State private var sourceStatusText: String = ""
     @State private var server: IBPServer?
 
     var body: some View {
@@ -208,9 +276,61 @@ struct CompanionDashboardView: View {
                         }
                     }
 
-                    Label("Files & Documents (User Picker)", systemImage: "folder")
-                    Label("WhatsApp Exports (Share Sheet)", systemImage: "message")
-                    Label("Contacts & Calendars (On Request)", systemImage: "person.crop.circle")
+                    HStack {
+                        Label("Files & WhatsApp ZIPs", systemImage: "folder")
+                        Spacer()
+                        if stagedFilesCount > 0 {
+                            Text("\(stagedFilesCount) ready")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Pick Files") {
+                            showFileImporter = true
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    HStack {
+                        Label("Contacts (.vcf)", systemImage: "person.crop.circle")
+                        Spacer()
+                        Button("Export") {
+                            Task {
+                                do {
+                                    let vcf = try await PimAndFilesProvider.exportContactsAsVCard()
+                                    _ = try PimAndFilesProvider.saveExportedFile(data: vcf, fileName: "Contacts.vcf", subfolder: "Exports")
+                                    stagedFilesCount = PimAndFilesProvider.enumerateAccessibleFiles().count
+                                    sourceStatusText = "Exported Contacts.vcf — click Scan / Connect in Windows."
+                                } catch {
+                                    sourceStatusText = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    HStack {
+                        Label("Calendars (.ics)", systemImage: "calendar")
+                        Spacer()
+                        Button("Export") {
+                            Task {
+                                do {
+                                    let ics = try await PimAndFilesProvider.exportCalendarsAsICalendar()
+                                    _ = try PimAndFilesProvider.saveExportedFile(data: ics, fileName: "Calendars.ics", subfolder: "Exports")
+                                    stagedFilesCount = PimAndFilesProvider.enumerateAccessibleFiles().count
+                                    sourceStatusText = "Exported Calendars.ics — click Scan / Connect in Windows."
+                                } catch {
+                                    sourceStatusText = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    if !sourceStatusText.isEmpty {
+                        Text(sourceStatusText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("iOS Sandbox Notice") {
@@ -220,9 +340,27 @@ struct CompanionDashboardView: View {
                 }
             }
             .navigationTitle("iBridge Companion")
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case let .success(urls) = result {
+                    var added = 0
+                    for url in urls {
+                        if (try? PimAndFilesProvider.importSecurityScopedFile(from: url)) != nil {
+                            added += 1
+                        }
+                    }
+                    stagedFilesCount = PimAndFilesProvider.enumerateAccessibleFiles().count
+                    sourceStatusText = "Added \(added) file(s) — click Connect / Scan in Windows to transfer."
+                }
+            }
             .onAppear {
+                stagedFilesCount = PimAndFilesProvider.enumerateAccessibleFiles().count
                 if photos.authorizationStatus == .authorized || photos.authorizationStatus == .limited {
-                    photoCount = photos.fetchItems().count
+                    Task {
+                        let count = await Task.detached(priority: .userInitiated) {
+                            photos.fetchItems().count
+                        }.value
+                        photoCount = count
+                    }
                 }
                 startServerIfNeeded()
             }
