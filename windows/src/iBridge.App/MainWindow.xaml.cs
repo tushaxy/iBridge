@@ -98,7 +98,15 @@ public sealed partial class MainWindow : Window
         {
             _pendingPairDevice = dev;
             _pendingPairing = await ViewModel.BeginPairingAsync(dev);
-            ViewModel.StatusBanner = $"Enter the 6-digit PIN shown on {dev.DeviceName}.";
+            var enteredPin = PairingPinBox.Text.Trim();
+            if (enteredPin.Length == 6 && enteredPin.All(char.IsDigit))
+            {
+                await ViewModel.CompletePairingAsync(dev, _pendingPairing.ChallengeId, enteredPin);
+                _pendingPairing = null;
+                _pendingPairDevice = null;
+                return;
+            }
+            ViewModel.StatusBanner = $"Enter the 6-digit PIN shown on {dev.DeviceName} and click Verify PIN.";
         }
         catch (IBridgeException ex)
         {
@@ -108,17 +116,32 @@ public sealed partial class MainWindow : Window
 
     private async void CompletePairing_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingPairing is null || _pendingPairDevice is null)
+        var enteredPin = PairingPinBox.Text.Trim();
+        if (enteredPin.Length != 6 || !enteredPin.All(char.IsDigit))
         {
-            ViewModel.StatusBanner = "Click 'Start Wi-Fi Pairing' first.";
+            ViewModel.StatusBanner = "Enter the 6-digit PIN shown on your iPhone first.";
             return;
         }
         try
         {
-            await ViewModel.CompletePairingAsync(_pendingPairDevice, _pendingPairing.ChallengeId, PairingPinBox.Text);
+            if (_pendingPairing is null || _pendingPairDevice is null)
+            {
+                if (DiscoveredDevicesList.SelectedItem is not DiscoveredDevice dev)
+                {
+                    ViewModel.StatusBanner = "Select a discovered iPhone first.";
+                    return;
+                }
+                _pendingPairDevice = dev;
+                _pendingPairing = await ViewModel.BeginPairingAsync(dev);
+            }
+
+            await ViewModel.CompletePairingAsync(_pendingPairDevice, _pendingPairing.ChallengeId, enteredPin);
+            _pendingPairing = null;
+            _pendingPairDevice = null;
         }
         catch (IBridgeException ex)
         {
+            _pendingPairing = null;
             ViewModel.StatusBanner = $"{ex.Error.WhatHappened} {ex.Error.RecommendedAction}";
         }
     }

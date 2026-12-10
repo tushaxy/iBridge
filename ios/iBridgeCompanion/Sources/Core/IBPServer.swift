@@ -295,16 +295,19 @@ public final class IBPServer: @unchecked Sendable {
                     await sendError(reqId: envelope.request_id, code: "BAD_REQUEST", msg: "Missing item_id", on: connection)
                     return
                 }
-                var reqChunkSize = 256 * 1024
+                var reqChunkSize = 1024 * 1024
                 if case let .int(cs)? = body["chunk_size"] {
                     reqChunkSize = max(65536, min(4 * 1024 * 1024, Int(cs)))
                 }
                 let chunkSize = reqChunkSize
-                let fileSha = (try? await dataSource.computeItemSha256(itemId: itemId)) ?? ""
+                // Single-pass stream + SHA-256 so PhotoKit assets are never fetched/read twice.
+                var hasher = SHA256()
                 var allBytes = Data()
                 try? await dataSource.streamItemChunks(itemId: itemId, chunkSize: chunkSize) { chunk in
+                    hasher.update(data: chunk)
                     allBytes.append(chunk)
                 }
+                let fileSha = hasher.finalize().map { String(format: "%02x", $0) }.joined()
 
                 await sendOkValue(reqId: envelope.request_id, value: .object([
                     "transfer_id": .string(txId),

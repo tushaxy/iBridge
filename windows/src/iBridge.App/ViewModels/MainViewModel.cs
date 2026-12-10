@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -723,63 +724,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     throw new IBridgeException(IBridgeErrorCode.DeviceNotDetected);
                 }
 
-                await using var client = await IBridgeDeviceClient.ConnectAuthenticatedAsync(ActiveDevice, _deviceRepo, _identityCert!, ct).ConfigureAwait(false);
-                foreach (var item in wifiItems)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var txId = $"{item.DeviceId}_{item.ItemId}_{Guid.NewGuid().ToString("N")[..8]}";
-                    var targetOriginal = organizer.ResolveTargetPath(settings, ActiveDevice.DeviceName, item, false);
-                    Directory.CreateDirectory(Path.GetDirectoryName(targetOriginal)!);
-                    var stagingPart = targetOriginal + ".ibridge.stream";
-                    string fileSha = item.Sha256 ?? string.Empty;
-
-                    try
-                    {
-                        var startResp = await client.StartAndStreamFileAsync(
-                            new StartTransferRequest(txId, item.ItemId, settings.ChunkSizeBytes, 0, []),
-                            async (hdr, chunk) =>
-                            {
-                                await using var fs = new FileStream(stagingPart, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 65536, useAsync: true);
-                                fs.Position = hdr.Offset;
-                                await fs.WriteAsync(chunk, ct).ConfigureAwait(false);
-                                if (!string.IsNullOrEmpty(hdr.FileSha256)) fileSha = hdr.FileSha256;
-                                var curBytes = Interlocked.Add(ref completedBytes, chunk.Length);
-                                ReportLiveProgress(item.FileName, Volatile.Read(ref completedCount), selected.Count, curBytes, totalBytes, sw.Elapsed);
-                            },
-                            ct).ConfigureAwait(false);
-
-                        var expectedSha = string.IsNullOrEmpty(fileSha) ? startResp.FileSha256 : fileSha;
-                        var manifest = await _transferEngine.TransferFileWithIdAsync(
-                            txId,
-                            async (off, len, token) =>
-                            {
-                                var buf = new byte[len];
-                                await using var fs = new FileStream(stagingPart, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
-                                fs.Position = off;
-                                var read = 0;
-                                while (read < len)
-                                {
-                                    var n = await fs.ReadAsync(buf.AsMemory(read, len - read), token).ConfigureAwait(false);
-                                    if (n == 0) break;
-                                    read += n;
-                                }
-                                return buf.AsMemory(0, read);
-                            },
-                            item,
-                            expectedSha,
-                            settings,
-                            ActiveDevice.DeviceName,
-                            ct).ConfigureAwait(false);
-
-                        var doneNow = Interlocked.Increment(ref completedCount);
-                        ReportLiveProgress(item.FileName, doneNow, selected.Count, Interlocked.Read(ref completedBytes), totalBytes, sw.Elapsed);
-                        _uiDispatch(() => TransferHistory.Insert(0, manifest));
-                    }
-                    finally
-                    {
-                        if (File.Exists(stagingPart)) File.Delete(stagingPart);
-                    }
-                }
+                failedCount += await TransferWifiFastBatchAsync(
+                    ActiveDevice,
+                    deviceName,
+                    wifiItems,
+                    settings,
+                    organizer,
+                    totalBytes,
+                    selected.Count,
+                    sw,
+                    bytesDelta => Interlocked.Add(ref completedBytes, bytesDelta),
+                    () => Interlocked.Increment(ref completedCount),
+                    () => (Interlocked.Read(ref completedBytes), Volatile.Read(ref completedCount)),
+                    ct).ConfigureAwait(false);
             }
 
             _uiDispatch(() =>
@@ -931,13 +888,222 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
         }, ct);
 
+        var processorTask = RunCompressionStageConsumerAsync(
+            channel.Reader,
+            "wpd",
+            deviceName,
+            settings,
+            organizer,
+            useCompression,
+            keepBoth,
+            totalBytes,
+            totalCount,
+            sw,
+            incrementDone,
+            getCounters,
+            () => Interlocked.Increment(ref failedCount),
+            ct);
+
+        await Task.WhenAll(usbReaderTask, processorTask).ConfigureAwait(false);
+        try { if (Directory.Exists(stageRoot)) Directory.Delete(stageRoot, recursive: true); } catch { }
+        return failedCount;
+    }
+
+    private async Task<int> TransferWifiFastBatchAsync(
+        DiscoveredDevice device,
+        string deviceName,
+        IReadOnlyList<RemoteFileItem> wifiItems,
+        TransferSettings settings,
+        DestinationOrganizer organizer,
+        long totalBytes,
+        int totalCount,
+        Stopwatch sw,
+        Action<long> addCompletedBytes,
+        Func<int> incrementDone,
+        Func<(long Bytes, int Count)> getCounters,
+        CancellationToken ct)
+    {
+        bool useCompression = settings.Compression.Mode != CompressionMode.Original;
+        bool keepBoth = settings.Compression.KeepOriginalCopyAlongsideOptimized;
+        int failedCount = 0;
+
+        var stageRoot = Path.Combine(settings.DestinationRoot, ".ibridge_stage");
+        Directory.CreateDirectory(stageRoot);
+        var channel = Channel.CreateBounded<(RemoteFileItem Item, string TempOrFinalPath, string Sha256, bool AlreadyAtFinal)>(
+            new BoundedChannelOptions(6));
+
+        var workQueue = new ConcurrentQueue<RemoteFileItem>(wifiItems);
+        int streamConcurrency = Math.Clamp(settings.MaxConcurrentTransfers, 1, Math.Min(3, wifiItems.Count));
+        int chunkSize = Math.Max(settings.ChunkSizeBytes, 1024 * 1024);
+
+        var wifiReaderTask = Task.Run(async () =>
+        {
+            try
+            {
+                await Parallel.ForEachAsync(
+                    Enumerable.Range(0, streamConcurrency),
+                    new ParallelOptions { MaxDegreeOfParallelism = streamConcurrency, CancellationToken = ct },
+                    async (_, token) =>
+                    {
+                        await using var client = await IBridgeDeviceClient.ConnectAuthenticatedAsync(
+                            device, _deviceRepo, _identityCert!, token).ConfigureAwait(false);
+
+                        while (workQueue.TryDequeue(out var item))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var txId = $"wifi_{Guid.NewGuid():N}";
+                            string? partPath = null;
+                            string? finalDestPath = null;
+                            bool keepAtFinal = !useCompression || keepBoth;
+
+                            try
+                            {
+                                if (keepAtFinal)
+                                {
+                                    var candidateOrig = organizer.ResolveTargetPath(settings, deviceName, item, isOptimizedCopy: false);
+                                    var (finalOrig, skip) = organizer.ApplyDuplicatePolicy(candidateOrig, item.Sha256, settings.DuplicatePolicy);
+                                    if (skip)
+                                    {
+                                        addCompletedBytes(item.SizeBytes);
+                                        var done = incrementDone();
+                                        ReportLiveProgress(item.FileName, done, totalCount, getCounters().Bytes, totalBytes, sw.Elapsed);
+                                        continue;
+                                    }
+
+                                    Directory.CreateDirectory(Path.GetDirectoryName(finalOrig)!);
+                                    finalDestPath = finalOrig;
+                                    partPath = finalOrig + $".{txId[..12]}.ibridge.part";
+                                }
+                                else
+                                {
+                                    partPath = Path.Combine(stageRoot, $"{txId}_{SafePathValidator.SanitizeFileName(item.FileName)}");
+                                }
+
+                                string serverSha = item.Sha256 ?? string.Empty;
+                                long writtenBytes = 0;
+                                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+                                {
+                                    await using var fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true);
+                                    var startResp = await client.StartAndStreamFileAsync(
+                                        new StartTransferRequest(txId, item.ItemId, chunkSize, 0, []),
+                                        async (hdr, chunk) =>
+                                        {
+                                            if (hdr.Offset != fs.Position) fs.Position = hdr.Offset;
+                                            await fs.WriteAsync(chunk, token).ConfigureAwait(false);
+                                            hasher.AppendData(chunk.Span);
+                                            writtenBytes += chunk.Length;
+                                            if (!string.IsNullOrEmpty(hdr.FileSha256)) serverSha = hdr.FileSha256;
+
+                                            addCompletedBytes(chunk.Length);
+                                            var cur = getCounters();
+                                            ReportLiveProgress(item.FileName, cur.Count, totalCount, cur.Bytes, totalBytes, sw.Elapsed);
+                                        },
+                                        token).ConfigureAwait(false);
+
+                                    await fs.FlushAsync(token).ConfigureAwait(false);
+                                    if (string.IsNullOrEmpty(serverSha)) serverSha = startResp.FileSha256;
+                                }
+
+                                var actualSha = Convert.ToHexStringLower(hasher.GetHashAndReset());
+                                if (!string.IsNullOrWhiteSpace(serverSha) &&
+                                    !string.Equals(actualSha, serverSha, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    throw new IBridgeException(IBridgeErrorCode.IntegrityVerificationFailed, item.FileName);
+                                }
+
+                                var outputPath = partPath;
+                                if (keepAtFinal && finalDestPath is not null)
+                                {
+                                    File.Move(partPath, finalDestPath, overwrite: true);
+                                    outputPath = finalDestPath;
+                                    partPath = null;
+                                }
+
+                                await channel.Writer.WriteAsync(
+                                    (item with { SizeBytes = writtenBytes > 0 ? writtenBytes : item.SizeBytes, Sha256 = actualSha },
+                                     outputPath,
+                                     actualSha,
+                                     keepAtFinal),
+                                    token).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex)
+                            {
+                                if (partPath is not null && File.Exists(partPath))
+                                {
+                                    try { File.Delete(partPath); } catch { }
+                                }
+                                Interlocked.Increment(ref failedCount);
+                                App.LogCrash($"Wi-Fi transfer failed for {item.FileName}", ex);
+                                var failManifest = new TransferManifest
+                                {
+                                    TransferId = txId,
+                                    DeviceId = item.DeviceId,
+                                    ItemId = item.ItemId,
+                                    Category = item.Category,
+                                    FileName = item.FileName,
+                                    OriginalSize = item.SizeBytes,
+                                    CompressionMode = settings.Compression.Mode,
+                                    Status = TransferStatus.Failed,
+                                    ErrorMessage = ex.Message
+                                };
+                                _transferRepo.UpsertTransferItem(failManifest);
+                                AddHistoryEntryThrottled(failManifest);
+                            }
+                        }
+                    }).ConfigureAwait(false);
+            }
+            finally
+            {
+                channel.Writer.Complete();
+            }
+        }, ct);
+
+        var processorTask = RunCompressionStageConsumerAsync(
+            channel.Reader,
+            "wifi",
+            deviceName,
+            settings,
+            organizer,
+            useCompression,
+            keepBoth,
+            totalBytes,
+            totalCount,
+            sw,
+            incrementDone,
+            getCounters,
+            () => Interlocked.Increment(ref failedCount),
+            ct);
+
+        await Task.WhenAll(wifiReaderTask, processorTask).ConfigureAwait(false);
+        try { if (Directory.Exists(stageRoot)) Directory.Delete(stageRoot, recursive: true); } catch { }
+        return failedCount;
+    }
+
+    private Task RunCompressionStageConsumerAsync(
+        ChannelReader<(RemoteFileItem Item, string TempOrFinalPath, string Sha256, bool AlreadyAtFinal)> reader,
+        string prefix,
+        string deviceName,
+        TransferSettings settings,
+        DestinationOrganizer organizer,
+        bool useCompression,
+        bool keepBoth,
+        long totalBytes,
+        int totalCount,
+        Stopwatch sw,
+        Func<int> incrementDone,
+        Func<(long Bytes, int Count)> getCounters,
+        Action incrementFailed,
+        CancellationToken ct)
+    {
         var workers = Math.Clamp(Environment.ProcessorCount / 2, 1, 2);
-        var processorTask = Parallel.ForEachAsync(
-            channel.Reader.ReadAllAsync(ct),
+        return Parallel.ForEachAsync(
+            reader.ReadAllAsync(ct),
             new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = ct },
             async (work, token) =>
             {
-                var txId = $"wpd_{Guid.NewGuid():N}";
+                var txId = $"{prefix}_{Guid.NewGuid():N}";
                 string? destPath = work.TempOrFinalPath;
                 string? optPath = null;
                 long? compSize = null;
@@ -1005,7 +1171,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
-                    Interlocked.Increment(ref failedCount);
+                    incrementFailed();
                     App.LogCrash($"Processing failed for {work.Item.FileName}", ex);
                     var failManifest = new TransferManifest
                     {
@@ -1030,10 +1196,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     }
                 }
             });
-
-        await Task.WhenAll(usbReaderTask, processorTask).ConfigureAwait(false);
-        try { if (Directory.Exists(stageRoot)) Directory.Delete(stageRoot, recursive: true); } catch { }
-        return failedCount;
     }
 
     private void AddHistoryEntryThrottled(TransferManifest manifest)
